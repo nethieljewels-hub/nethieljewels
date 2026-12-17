@@ -143,6 +143,7 @@ export interface Database {
           mobile_media_type: "image" | "video" | null;
           button_text: string | null;
           button_link: string | null;
+          display_order: number;
           active: boolean;
           created_at: string;
           updated_at: string;
@@ -157,6 +158,7 @@ export interface Database {
           mobile_media_type?: "image" | "video" | null;
           button_text?: string | null;
           button_link?: string | null;
+          display_order?: number;
           active?: boolean;
           created_at?: string;
           updated_at?: string;
@@ -171,6 +173,7 @@ export interface Database {
           mobile_media_type?: "image" | "video" | null;
           button_text?: string | null;
           button_link?: string | null;
+          display_order?: number;
           active?: boolean;
           created_at?: string;
           updated_at?: string;
