@@ -14,6 +14,8 @@ import {
   CheckCircle2,
   XCircle,
   Image as ImageIcon,
+  ArrowLeft,
+  ArrowRight,
 } from "lucide-react";
 
 interface HeroBanner {
@@ -26,6 +28,7 @@ interface HeroBanner {
   mobile_media_type?: "image" | "video" | null;
   button_text: string | null;
   button_link: string | null;
+  display_order?: number;
   active: boolean;
   created_at: string;
   updated_at: string;
@@ -50,7 +53,10 @@ export default function HeroBannersPage() {
   const [formMobileMediaUrl, setFormMobileMediaUrl] = useState<string | null>(null);
   const [formMobileMediaType, setFormMobileMediaType] = useState<"image" | "video">("image");
   const [formActive, setFormActive] = useState(true);
+  const [formDisplayOrder, setFormDisplayOrder] = useState<number>(1);
   const [formLoading, setFormLoading] = useState(false);
+  const [hasOrderColumn, setHasOrderColumn] = useState(true);
+  const [reorderingId, setReorderingId] = useState<string | null>(null);
 
   // Delete Modal States
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -62,11 +68,26 @@ export default function HeroBannersPage() {
     const { data, error } = await supabase
       .from("hero_banners")
       .select("*")
-      .order("created_at", { ascending: false });
+      .order("display_order", { ascending: true })
+      .order("created_at", { ascending: true });
 
     if (error) {
-      showToast(error.message, "error");
+      if (error.message?.toLowerCase().includes("display_order")) {
+        setHasOrderColumn(false);
+        const fallback = await supabase
+          .from("hero_banners")
+          .select("*")
+          .order("created_at", { ascending: true });
+        if (fallback.error) {
+          showToast(fallback.error.message, "error");
+        } else {
+          setBanners(fallback.data || []);
+        }
+      } else {
+        showToast(error.message, "error");
+      }
     } else {
+      setHasOrderColumn(true);
       setBanners(data || []);
     }
     setLoading(false);
@@ -88,6 +109,11 @@ export default function HeroBannersPage() {
     setFormMobileMediaUrl(null);
     setFormMobileMediaType("image");
     setFormActive(true);
+    const maxOrder = banners.reduce(
+      (max, b) => Math.max(max, b.display_order ?? 0),
+      0
+    );
+    setFormDisplayOrder(banners.length > 0 ? maxOrder + 1 : 1);
     setModalOpen(true);
   };
 
@@ -100,6 +126,7 @@ export default function HeroBannersPage() {
     setFormMobileMediaUrl(banner.mobile_media_url || null);
     setFormMobileMediaType(banner.mobile_media_type || "image");
     setFormActive(banner.active);
+    setFormDisplayOrder(banner.display_order ?? 0);
     setModalOpen(true);
   };
 
@@ -112,6 +139,10 @@ export default function HeroBannersPage() {
 
     setFormLoading(true);
 
+    const normalizedOrder = Number.isFinite(formDisplayOrder)
+      ? Math.max(0, Math.floor(formDisplayOrder))
+      : 0;
+
     const bannerData = {
       title: null,
       subtitle: null,
@@ -122,6 +153,7 @@ export default function HeroBannersPage() {
       button_text: null,
       button_link: null,
       active: formActive,
+      ...(hasOrderColumn ? { display_order: normalizedOrder } : {}),
     };
 
     if (isEditing && selectedId) {
@@ -150,6 +182,40 @@ export default function HeroBannersPage() {
     }
 
     setFormLoading(false);
+  };
+
+  const handleMoveOrder = async (index: number, direction: "prev" | "next") => {
+    if (!hasOrderColumn) {
+      showToast("Run the display_order migration in Supabase to reorder banners.", "error");
+      return;
+    }
+    const targetIndex = direction === "prev" ? index - 1 : index + 1;
+    if (targetIndex < 0 || targetIndex >= banners.length) return;
+
+    const reordered = [...banners];
+    const [moved] = reordered.splice(index, 1);
+    if (!moved) return;
+    reordered.splice(targetIndex, 0, moved);
+
+    setReorderingId(moved.id);
+
+    const updates = reordered.map((b, idx) =>
+      supabase
+        .from("hero_banners")
+        .update({ display_order: idx + 1 })
+        .eq("id", b.id)
+    );
+
+    const results = await Promise.all(updates);
+    const failed = results.find((res) => res.error);
+
+    if (failed?.error) {
+      showToast(failed.error.message, "error");
+    } else {
+      showToast("Banner order updated.", "success");
+      await fetchBanners();
+    }
+    setReorderingId(null);
   };
 
   const handleToggleActive = async (banner: HeroBanner) => {
@@ -256,6 +322,16 @@ export default function HeroBannersPage() {
           />
         </div>
 
+        {!hasOrderColumn && !loading && (
+          <div className="rounded-sm border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 px-4 py-3 text-xs text-amber-800 dark:text-amber-200">
+            Display order column is not yet added to your database. Run the migration{" "}
+            <code className="font-mono text-[11px] underline">
+              supabase/migrations/20261217000000_add_hero_banner_display_order.sql
+            </code>{" "}
+            in Supabase SQL Editor to enable custom banner ordering.
+          </div>
+        )}
+
         {loading ? (
           <TableSkeleton rows={3} cols={4} />
         ) : filtered.length === 0 ? (
@@ -270,7 +346,7 @@ export default function HeroBannersPage() {
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
-            {filtered.map((banner) => (
+            {filtered.map((banner, index) => (
               <div
                 key={banner.id}
                 className="rounded-sm border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900 flex flex-col overflow-hidden"
@@ -293,7 +369,10 @@ export default function HeroBannersPage() {
                     />
                   )}
 
-                  <div className="absolute top-2 left-2 flex space-x-1">
+                  <div className="absolute top-2 left-2 flex flex-wrap gap-1">
+                    <span className="bg-black/90 backdrop-blur-sm border border-neutral-300 dark:border-neutral-700 px-2 py-0.5 text-[8px] font-bold tracking-wider text-white uppercase rounded-xs">
+                      #{index + 1}
+                    </span>
                     <span className="bg-black/80 backdrop-blur-sm border border-neutral-300 dark:border-neutral-700 px-2 py-0.5 text-[8px] font-semibold tracking-wider text-white uppercase rounded-xs">
                       Desktop
                     </span>
@@ -323,7 +402,36 @@ export default function HeroBannersPage() {
                   </div>
                 </div>
 
-                <div className="p-4 flex justify-end space-x-2 border-t border-neutral-200 dark:border-neutral-850">
+                <div className="p-4 flex items-center justify-between gap-2 border-t border-neutral-200 dark:border-neutral-850">
+                  <div className="flex items-center space-x-1.5">
+                    <span className="text-[10px] font-medium uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+                      Order: {banner.display_order ?? 0}
+                    </span>
+                    {hasOrderColumn && !search.trim() && (
+                      <div className="flex items-center space-x-1 ml-1">
+                        <button
+                          type="button"
+                          onClick={() => handleMoveOrder(index, "prev")}
+                          disabled={index === 0 || reorderingId !== null}
+                          title="Move earlier"
+                          className="p-1 rounded-sm border border-neutral-200 dark:border-neutral-800 bg-neutral-100 dark:bg-neutral-950 text-neutral-600 dark:text-neutral-400 hover:text-black dark:hover:text-white disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed"
+                        >
+                          <ArrowLeft size={11} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleMoveOrder(index, "next")}
+                          disabled={index === filtered.length - 1 || reorderingId !== null}
+                          title="Move later"
+                          className="p-1 rounded-sm border border-neutral-200 dark:border-neutral-800 bg-neutral-100 dark:bg-neutral-950 text-neutral-600 dark:text-neutral-400 hover:text-black dark:hover:text-white disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed"
+                        >
+                          <ArrowRight size={11} />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex items-center space-x-2">
                     <button
                       onClick={() => handleOpenEdit(banner)}
                       className="flex cursor-pointer items-center border border-neutral-200 dark:border-neutral-800 bg-neutral-100 dark:bg-neutral-950 px-3 py-1.5 text-[9px] uppercase tracking-widest text-neutral-600 dark:text-neutral-400 hover:text-black dark:hover:text-white hover:bg-neutral-200 dark:hover:bg-neutral-900 hover:border-neutral-500 rounded-sm focus:outline-none"
@@ -337,6 +445,7 @@ export default function HeroBannersPage() {
                       <Trash2 size={10} className="mr-1" /> Delete
                     </button>
                   </div>
+                </div>
               </div>
             ))}
           </div>
@@ -417,10 +526,34 @@ export default function HeroBannersPage() {
             )}
           </div>
 
+          <div className="space-y-1.5">
+            <label
+              htmlFor="banner-display-order"
+              className="block text-[10px] font-semibold tracking-widest text-neutral-600 dark:text-neutral-400 uppercase"
+            >
+              Display Order
+            </label>
+            <input
+              id="banner-display-order"
+              type="number"
+              min={0}
+              step={1}
+              value={formDisplayOrder}
+              onChange={(e) => {
+                const val = parseInt(e.target.value, 10);
+                setFormDisplayOrder(Number.isNaN(val) ? 0 : val);
+              }}
+              className="w-full rounded-sm border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-950 px-3 py-2 text-xs text-black dark:text-white focus:border-black dark:focus:border-neutral-500 focus:outline-none"
+            />
+            <p className="text-[10px] text-neutral-500 font-light">
+              Lower numbers show first (e.g., 1 = First banner, 2 = Second banner).
+            </p>
+          </div>
+
           <button
             type="submit"
             disabled={formLoading}
-            className="w-full cursor-pointer bg-white text-black py-2.5 text-xs font-semibold uppercase tracking-widest hover:bg-neutral-250 disabled:bg-neutral-600 disabled:text-neutral-700 dark:text-neutral-300 rounded-sm mt-3"
+            className="w-full cursor-pointer bg-black dark:bg-white text-white dark:text-black py-2.5 text-xs font-semibold uppercase tracking-widest hover:bg-neutral-800 dark:hover:bg-neutral-200 disabled:opacity-50 rounded-sm mt-3"
           >
             {formLoading ? "Saving..." : "Save Banner"}
           </button>

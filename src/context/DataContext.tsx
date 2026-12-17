@@ -16,6 +16,7 @@ export interface Banner {
   mobile_media_type?: "image" | "video" | null;
   button_text: string | null;
   button_link: string | null;
+  display_order?: number;
 }
 
 export interface Category {
@@ -121,6 +122,7 @@ export function DataProvider({
             .from("hero_banners")
             .select("*")
             .eq("active", true)
+            .order("display_order", { ascending: true })
             .order("created_at", { ascending: true }),
           supabase
             .from("categories")
@@ -149,14 +151,26 @@ export function DataProvider({
             .order("display_order", { ascending: true }),
         ]);
 
-      const freshBanners = bannersRes.data || banners;
+      let resolvedBanners = bannersRes.data;
+      if (bannersRes.error) {
+        const fallbackRes = await supabase
+          .from("hero_banners")
+          .select("*")
+          .eq("active", true)
+          .order("created_at", { ascending: true });
+        if (fallbackRes.data) {
+          resolvedBanners = fallbackRes.data;
+        }
+      }
+
+      const freshBanners = resolvedBanners || banners;
       const freshCategories = categoriesRes.data || categories;
       const freshProducts = productsRes.data || products;
       const freshSettings = settingsRes.data || settings;
       const freshReels = reelsRes.data || reels;
       const freshTestimonials = testimonialsRes.data || testimonials;
 
-      if (bannersRes.data) setBanners(freshBanners);
+      if (resolvedBanners) setBanners(freshBanners);
       if (categoriesRes.data) setCategories(freshCategories);
       if (productsRes.data) setProducts(freshProducts);
       if (settingsRes.data) setSettings(freshSettings);
