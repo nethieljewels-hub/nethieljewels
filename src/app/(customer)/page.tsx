@@ -45,6 +45,7 @@ export default async function HomePage() {
         .from("hero_banners")
         .select("*")
         .eq("active", true)
+        .order("display_order", { ascending: true })
         .order("created_at", { ascending: true }),
       supabase
         .from("categories")
@@ -75,6 +76,14 @@ export default async function HomePage() {
 
     const results: any = await Promise.race([dataPromise, timeoutPromise]);
     bannersData = results[0]?.data || [];
+    if (results[0]?.error) {
+      const fallbackBanners = await supabase
+        .from("hero_banners")
+        .select("*")
+        .eq("active", true)
+        .order("created_at", { ascending: true });
+      bannersData = fallbackBanners.data || [];
+    }
     categoriesData = results[1]?.data || [];
     productsData = results[2]?.data || [];
     settingsData = results[3]?.data || null;
